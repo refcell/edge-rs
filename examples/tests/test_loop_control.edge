@@ -1,0 +1,229 @@
+abi ILoopControl {
+    fn break_loop() -> (u256);
+    fn continue_loop() -> (u256);
+    fn for_break_loop() -> (u256);
+    fn for_continue_loop() -> (u256);
+    fn do_while_break_loop() -> (u256);
+    fn do_while_continue_loop() -> (u256);
+    fn nested_break_loop() -> (u256);
+    fn direct_break_loop() -> (u256);
+    fn direct_continue_loop() -> (u256);
+    fn nested_continue_loop() -> (u256);
+    fn local_break_loop() -> (u256);
+    fn local_continue_loop() -> (u256);
+    fn transient_break_loop() -> (u256);
+    fn inline_helper_control_loop() -> (u256);
+}
+
+contract LoopControl {
+    let counter: &s u256;
+    let accumulator: &s u256;
+    let inner: &s u256;
+    let transient_counter: &t u256;
+    let transient_accumulator: &t u256;
+
+    fn helper_break() -> (u256) {
+        let count: u256 = 0;
+        while (count < 5) {
+            count = count + 1;
+            break;
+        }
+        return count;
+    }
+
+    fn helper_continue() -> (u256) {
+        let count: u256 = 0;
+        let total: u256 = 0;
+        while (count < 3) {
+            count = count + 1;
+            if (count == 2) {
+                continue;
+            }
+            total = total + 1;
+        }
+        return total;
+    }
+
+    pub fn break_loop() -> (u256) {
+        counter = 0;
+        accumulator = 0;
+        while (counter < 5) {
+            counter = counter + 1;
+            if (counter == 3) {
+                break;
+            }
+            accumulator = accumulator + counter;
+        }
+        return accumulator;
+    }
+
+    pub fn continue_loop() -> (u256) {
+        counter = 0;
+        accumulator = 0;
+        while (counter < 5) {
+            counter = counter + 1;
+            if (counter == 3) {
+                continue;
+            }
+            accumulator = accumulator + counter;
+        }
+        return accumulator;
+    }
+
+    pub fn for_break_loop() -> (u256) {
+        counter = 0;
+        accumulator = 0;
+        for (; counter < 5; counter = counter + 1) {
+            if (counter == 3) {
+                break;
+            }
+            accumulator = accumulator + counter;
+        }
+        return accumulator;
+    }
+
+    pub fn for_continue_loop() -> (u256) {
+        counter = 0;
+        accumulator = 0;
+        for (; counter < 5; counter = counter + 1) {
+            if (counter == 2) {
+                continue;
+            }
+            accumulator = accumulator + counter;
+        }
+        return accumulator;
+    }
+
+    pub fn do_while_break_loop() -> (u256) {
+        counter = 0;
+        accumulator = 0;
+        do {
+            counter = counter + 1;
+            if (counter == 3) {
+                break;
+            }
+            accumulator = accumulator + counter;
+        } while (counter < 5);
+        return accumulator;
+    }
+
+    pub fn do_while_continue_loop() -> (u256) {
+        counter = 0;
+        accumulator = 0;
+        do {
+            counter = counter + 1;
+            if (counter == 3) {
+                continue;
+            }
+            accumulator = accumulator + counter;
+        } while (counter < 5);
+        return accumulator;
+    }
+
+    pub fn nested_break_loop() -> (u256) {
+        counter = 0;
+        accumulator = 0;
+        while (counter < 3) {
+            counter = counter + 1;
+            inner = 0;
+            while (inner < 5) {
+                inner = inner + 1;
+                if (inner == 2) {
+                    break;
+                }
+                accumulator = accumulator + 1;
+            }
+        }
+        return accumulator;
+    }
+
+    pub fn direct_break_loop() -> (u256) {
+        counter = 0;
+        accumulator = 0;
+        while (counter < 5) {
+            counter = counter + 1;
+            break;
+            accumulator = accumulator + 100;
+        }
+        return accumulator;
+    }
+
+    pub fn direct_continue_loop() -> (u256) {
+        counter = 0;
+        accumulator = 0;
+        while (counter < 5) {
+            counter = counter + 1;
+            continue;
+            accumulator = accumulator + counter;
+        }
+        return accumulator;
+    }
+
+    pub fn nested_continue_loop() -> (u256) {
+        counter = 0;
+        accumulator = 0;
+        while (counter < 3) {
+            counter = counter + 1;
+            inner = 0;
+            while (inner < 3) {
+                inner = inner + 1;
+                if (inner == 2) {
+                    continue;
+                }
+                accumulator = accumulator + 1;
+            }
+        }
+        return accumulator;
+    }
+
+    pub fn local_break_loop() -> (u256) {
+        counter = 0;
+        accumulator = 0;
+        while (counter < 5) {
+            let value: u256 = counter;
+            counter = counter + 1;
+            if (value == 2) {
+                break;
+            }
+            accumulator = accumulator + value;
+        }
+        return accumulator;
+    }
+
+    pub fn local_continue_loop() -> (u256) {
+        counter = 0;
+        accumulator = 0;
+        while (counter < 5) {
+            let value: u256 = counter;
+            counter = counter + 1;
+            if (value == 2) {
+                continue;
+            }
+            accumulator = accumulator + value;
+        }
+        return accumulator;
+    }
+
+    pub fn transient_break_loop() -> (u256) {
+        transient_counter = 0;
+        transient_accumulator = 0;
+        do {
+            transient_counter = transient_counter + 1;
+            if (transient_counter == 3) {
+                break;
+            }
+            transient_accumulator = transient_accumulator + transient_counter;
+        } while (transient_counter < 5);
+        return transient_accumulator;
+    }
+
+    pub fn inline_helper_control_loop() -> (u256) {
+        counter = 0;
+        accumulator = 0;
+        while (counter < 3) {
+            counter = counter + 1;
+            accumulator = accumulator + helper_break() + helper_continue();
+        }
+        return accumulator;
+    }
+}

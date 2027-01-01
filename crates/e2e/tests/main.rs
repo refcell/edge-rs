@@ -31,6 +31,8 @@ mod inline_asm_exec;
 mod inlined_halt_exec;
 #[path = "suites/internal_fn_types.rs"]
 mod internal_fn_types;
+#[path = "suites/loop_control.rs"]
+mod loop_control;
 #[path = "suites/packed_exec.rs"]
 mod packed_exec;
 #[path = "suites/packed_storage_exec.rs"]

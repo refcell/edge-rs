@@ -257,6 +257,8 @@ fn collect_region_scopes_inner(expr: &RcExpr, hmr_cache: &mut HashMap<usize, boo
         | EvmExpr::Empty(..)
         | EvmExpr::Var(_)
         | EvmExpr::Drop(_)
+        | EvmExpr::LoopBoundary(..)
+        | EvmExpr::LoopControl(..)
         | EvmExpr::Selector(_)
         | EvmExpr::StorageField(..) => RegionScope::Sequential(vec![]),
     }
@@ -598,6 +600,8 @@ fn replace_regions_inner(
         | EvmExpr::Empty(..)
         | EvmExpr::Var(_)
         | EvmExpr::Drop(_)
+        | EvmExpr::LoopBoundary(..)
+        | EvmExpr::LoopControl(..)
         | EvmExpr::Selector(_)
         | EvmExpr::StorageField(..) => Rc::clone(expr),
     }
@@ -880,6 +884,8 @@ fn resolve_region_inner(
         | EvmExpr::Empty(..)
         | EvmExpr::Var(_)
         | EvmExpr::Drop(_)
+        | EvmExpr::LoopControl(..)
+        | EvmExpr::LoopBoundary(..)
         | EvmExpr::Selector(_)
         | EvmExpr::StorageField(..) => Rc::clone(expr),
     }

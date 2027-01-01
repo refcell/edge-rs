@@ -10,7 +10,7 @@ use egglog::{ast::Literal, ExtractReport, Term, TermDag, TermId};
 use crate::{
     schema::{
         EvmBaseType, EvmBinaryOp, EvmConstant, EvmContext, EvmEnvOp, EvmExpr, EvmTernaryOp,
-        EvmType, EvmUnaryOp, RcExpr,
+        EvmType, EvmUnaryOp, LoopControl, RcExpr,
     },
     IrError,
 };
@@ -65,6 +65,12 @@ pub fn expr_to_sexp(expr: &EvmExpr) -> String {
         }
         EvmExpr::DoWhile(inputs, body) => {
             format!("(DoWhile {} {})", expr_to_sexp(inputs), expr_to_sexp(body))
+        }
+        EvmExpr::LoopControl(control) => {
+            format!("(LoopControl {})", loop_control_sexp(control))
+        }
+        EvmExpr::LoopBoundary(state) => {
+            format!("(LoopBoundary {})", expr_to_sexp(state))
         }
         EvmExpr::EnvRead(op, st) => {
             format!("(EnvRead {} {})", envop_sexp(op), expr_to_sexp(st))
@@ -274,6 +280,14 @@ const fn unop_sexp(op: &EvmUnaryOp) -> &'static str {
     }
 }
 
+const fn loop_control_sexp(control: &LoopControl) -> &'static str {
+    match control {
+        LoopControl::Break => "(LoopBreak)",
+        LoopControl::Continue => "(LoopContinue)",
+        LoopControl::ContinueTarget => "(LoopContinueTarget)",
+    }
+}
+
 const fn ternop_sexp(op: &EvmTernaryOp) -> &'static str {
     match op {
         EvmTernaryOp::SStore => "(OpSStore)",
@@ -392,12 +406,14 @@ fn count_refs_dag(expr: &RcExpr, counts: &mut HashMap<usize, usize>, visited: &m
         | EvmExpr::Drop(..)
         | EvmExpr::StorageField(..)
         | EvmExpr::MemRegion(..)
+        | EvmExpr::LoopControl(..)
         | EvmExpr::Selector(..) => {}
         EvmExpr::Uop(_, a)
         | EvmExpr::VarStore(_, a)
         | EvmExpr::Get(a, _)
         | EvmExpr::EnvRead(_, a)
         | EvmExpr::DynAlloc(a)
+        | EvmExpr::LoopBoundary(a)
         | EvmExpr::Function(_, _, _, a) => {
             visit!(a);
         }
@@ -549,6 +565,12 @@ fn dag_sexp_node(expr: &RcExpr, ctx: &mut DagSexpCtx) -> String {
                 dag_sexp_rec(inputs, ctx),
                 dag_sexp_rec(body, ctx)
             )
+        }
+        EvmExpr::LoopControl(control) => {
+            format!("(LoopControl {})", loop_control_sexp(control))
+        }
+        EvmExpr::LoopBoundary(state) => {
+            format!("(LoopBoundary {})", dag_sexp_rec(state, ctx))
         }
         EvmExpr::EnvRead(op, st) => {
             format!("(EnvRead {} {})", envop_sexp(op), dag_sexp_rec(st, ctx))
@@ -821,6 +843,14 @@ fn sexp_to_evm_expr(sexp: &Sexp) -> Result<RcExpr, IrError> {
                     let inputs = sexp_to_evm_expr(&items[1])?;
                     let body = sexp_to_evm_expr(&items[2])?;
                     Ok(Rc::new(EvmExpr::DoWhile(inputs, body)))
+                }
+                "LoopControl" => {
+                    let control = sexp_to_loop_control(&items[1])?;
+                    Ok(Rc::new(EvmExpr::LoopControl(control)))
+                }
+                "LoopBoundary" => {
+                    let state = sexp_to_evm_expr(&items[1])?;
+                    Ok(Rc::new(EvmExpr::LoopBoundary(state)))
                 }
                 "EnvRead" => {
                     let op = sexp_to_envop(&items[1])?;
@@ -1130,6 +1160,25 @@ fn sexp_to_unop(sexp: &Sexp) -> Result<EvmUnaryOp, IrError> {
     }
 }
 
+fn sexp_to_loop_control(sexp: &Sexp) -> Result<LoopControl, IrError> {
+    match sexp {
+        Sexp::List(items) if !items.is_empty() => {
+            let head = atom_str(&items[0])?;
+            match head.as_str() {
+                "LoopBreak" => Ok(LoopControl::Break),
+                "LoopContinue" => Ok(LoopControl::Continue),
+                "LoopContinueTarget" => Ok(LoopControl::ContinueTarget),
+                other => Err(IrError::Extraction(format!(
+                    "unknown loop control: {other}"
+                ))),
+            }
+        }
+        _ => Err(IrError::Extraction(format!(
+            "expected loop control, got: {sexp:?}"
+        ))),
+    }
+}
+
 fn sexp_to_ternop(sexp: &Sexp) -> Result<EvmTernaryOp, IrError> {
     match sexp {
         Sexp::List(items) if !items.is_empty() => {
@@ -1304,6 +1353,14 @@ fn termdag_convert(
                     let inputs = termdag_convert(dag, args[0], cache)?;
                     let body = termdag_convert(dag, args[1], cache)?;
                     Ok(Rc::new(EvmExpr::DoWhile(inputs, body)))
+                }
+                "LoopControl" => {
+                    let control = td_loop_control(dag, args[0])?;
+                    Ok(Rc::new(EvmExpr::LoopControl(control)))
+                }
+                "LoopBoundary" => {
+                    let state = termdag_convert(dag, args[0], cache)?;
+                    Ok(Rc::new(EvmExpr::LoopBoundary(state)))
                 }
                 "EnvRead" => {
                     let op = td_envop(dag, args[0])?;
@@ -1636,6 +1693,22 @@ fn td_unop(dag: &TermDag, id: TermId) -> Result<EvmUnaryOp, IrError> {
         },
         other => Err(IrError::Extraction(format!(
             "termdag: expected unary op, got: {other:?}"
+        ))),
+    }
+}
+
+fn td_loop_control(dag: &TermDag, id: TermId) -> Result<LoopControl, IrError> {
+    match dag.get(id) {
+        Term::App(sym, _) => match sym.as_str() {
+            "LoopBreak" => Ok(LoopControl::Break),
+            "LoopContinue" => Ok(LoopControl::Continue),
+            "LoopContinueTarget" => Ok(LoopControl::ContinueTarget),
+            other => Err(IrError::Extraction(format!(
+                "termdag: unknown loop control: {other}"
+            ))),
+        },
+        other => Err(IrError::Extraction(format!(
+            "termdag: expected loop control, got: {other:?}"
         ))),
     }
 }
@@ -2008,6 +2081,19 @@ mod tests {
     #[test]
     fn test_selector_roundtrip() {
         let expr = Rc::new(EvmExpr::Selector("transfer(address,uint256)".to_owned()));
+        let sexp = expr_to_sexp(&expr);
+        let parsed = sexp_to_expr(&sexp).unwrap();
+        assert_eq!(*expr, *parsed);
+    }
+
+    #[test]
+    fn test_loop_control_roundtrip() {
+        let ctx = EvmContext::InFunction("test".to_owned());
+        let state = Rc::new(EvmExpr::Arg(EvmType::Base(EvmBaseType::StateT), ctx));
+        let expr = Rc::new(EvmExpr::Concat(
+            Rc::new(EvmExpr::LoopBoundary(state)),
+            Rc::new(EvmExpr::LoopControl(LoopControl::Continue)),
+        ));
         let sexp = expr_to_sexp(&expr);
         let parsed = sexp_to_expr(&sexp).unwrap();
         assert_eq!(*expr, *parsed);

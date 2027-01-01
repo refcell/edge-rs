@@ -405,6 +405,23 @@ fn hash_cons_rec(
                 Rc::new(EvmExpr::DoWhile(na, nb))
             }
         }
+        EvmExpr::LoopControl(control) => {
+            k.tag(30);
+            k.u8(*control as u8);
+            if let Some(cached) = cache.get(&k) {
+                cache_hit!(cached);
+            }
+            Rc::clone(expr)
+        }
+        EvmExpr::LoopBoundary(state) => {
+            let ns = child!(state);
+            k.tag(31);
+            k.ptr(&ns);
+            if let Some(cached) = cache.get(&k) {
+                cache_hit!(cached);
+            }
+            Rc::new(EvmExpr::LoopBoundary(ns))
+        }
         EvmExpr::EnvRead(op, st) => {
             let ns = child!(st);
             k.tag(10);
@@ -729,6 +746,7 @@ fn dag_count_rec(expr: &RcExpr, visited: &mut std::collections::HashSet<usize>) 
         | EvmExpr::Drop(..)
         | EvmExpr::StorageField(..)
         | EvmExpr::MemRegion(..)
+        | EvmExpr::LoopControl(..)
         | EvmExpr::Selector(..) => {}
         EvmExpr::Uop(_, a)
         | EvmExpr::VarStore(_, a)
@@ -736,6 +754,7 @@ fn dag_count_rec(expr: &RcExpr, visited: &mut std::collections::HashSet<usize>) 
         | EvmExpr::EnvRead(_, a)
         | EvmExpr::DynAlloc(a)
         | EvmExpr::AllocRegion(_, a, _)
+        | EvmExpr::LoopBoundary(a)
         | EvmExpr::RegionLoad(_, _, a)
         | EvmExpr::Function(_, _, _, a) => {
             add!(a);
@@ -991,6 +1010,8 @@ fn ir_stats_dag(
             "If"
         }
         EvmExpr::DoWhile(..) => "DoWhile",
+        EvmExpr::LoopControl(..) => "LoopControl",
+        EvmExpr::LoopBoundary(..) => "LoopBoundary",
         EvmExpr::EnvRead(..) => "EnvRead",
         EvmExpr::EnvRead1(..) => "EnvRead1",
         EvmExpr::Log(..) => "Log",
@@ -1050,6 +1071,7 @@ fn ir_stats_dag(
         | EvmExpr::Drop(..)
         | EvmExpr::StorageField(..)
         | EvmExpr::MemRegion(..)
+        | EvmExpr::LoopControl(..)
         | EvmExpr::Selector(..) => {}
         EvmExpr::Uop(_, a)
         | EvmExpr::VarStore(_, a)
@@ -1057,6 +1079,7 @@ fn ir_stats_dag(
         | EvmExpr::EnvRead(_, a)
         | EvmExpr::DynAlloc(a)
         | EvmExpr::AllocRegion(_, a, _)
+        | EvmExpr::LoopBoundary(a)
         | EvmExpr::RegionLoad(_, _, a)
         | EvmExpr::Function(_, _, _, a) => go!(a),
         EvmExpr::Bop(_, a, b)

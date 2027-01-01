@@ -7,7 +7,7 @@ use crate::{
     ast_helpers,
     schema::{
         DataLocation, EvmBaseType, EvmBinaryOp, EvmConstant, EvmEnvOp, EvmExpr, EvmTernaryOp,
-        EvmType, EvmUnaryOp, RcExpr,
+        EvmType, EvmUnaryOp, LoopControl, RcExpr,
     },
     IrError,
 };
@@ -360,29 +360,9 @@ impl AstToEgglog {
 
             edge_ast::Stmt::Expr(expr) => self.lower_expr(expr),
 
-            edge_ast::Stmt::Break(span) => {
-                self.warnings.push(
-                    edge_diagnostics::Diagnostic::warning(
-                        "`break` is not yet implemented and will be ignored",
-                    )
-                    .with_label(span.clone(), "has no effect"),
-                );
-                Ok(ast_helpers::empty(
-                    EvmType::Base(EvmBaseType::UnitT),
-                    self.current_ctx.clone(),
-                ))
-            }
+            edge_ast::Stmt::Break(span) => Ok(self.lower_loop_control(LoopControl::Break, span)),
             edge_ast::Stmt::Continue(span) => {
-                self.warnings.push(
-                    edge_diagnostics::Diagnostic::warning(
-                        "`continue` is not yet implemented and will be ignored",
-                    )
-                    .with_label(span.clone(), "has no effect"),
-                );
-                Ok(ast_helpers::empty(
-                    EvmType::Base(EvmBaseType::UnitT),
-                    self.current_ctx.clone(),
-                ))
+                Ok(self.lower_loop_control(LoopControl::Continue, span))
             }
 
             edge_ast::Stmt::CodeBlock(block) => {

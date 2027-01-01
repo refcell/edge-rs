@@ -3,7 +3,9 @@
 //! Produces a human-readable, indented representation of the post-egglog
 //! optimized IR.
 
-use crate::schema::{EvmConstant, EvmContract, EvmExpr, EvmTernaryOp, EvmType, RcExpr};
+use crate::schema::{
+    EvmConstant, EvmContract, EvmExpr, EvmTernaryOp, EvmType, LoopControl, RcExpr,
+};
 
 /// Max inline width before we break to multi-line.
 const MAX_INLINE: usize = 80;
@@ -269,6 +271,8 @@ fn inline_width(expr: &RcExpr) -> Option<usize> {
         // These are never inlined (control flow, compound, or kept multi-line for clarity)
         EvmExpr::If(..)
         | EvmExpr::DoWhile(..)
+        | EvmExpr::LoopControl(..)
+        | EvmExpr::LoopBoundary(..)
         | EvmExpr::Concat(..)
         | EvmExpr::LetBind(..)
         | EvmExpr::Log(..)
@@ -390,6 +394,19 @@ fn pp(expr: &RcExpr, depth: usize, buf: &mut String) {
             // These always fit inline, but just in case:
             indent(depth, buf);
             pp_inline(expr, buf);
+        }
+
+        EvmExpr::LoopControl(control) => {
+            indent(depth, buf);
+            buf.push_str(match control {
+                LoopControl::Break => "break;",
+                LoopControl::Continue => "continue;",
+                LoopControl::ContinueTarget => "<continue target>",
+            });
+        }
+        EvmExpr::LoopBoundary(_) => {
+            indent(depth, buf);
+            buf.push_str("<loop state boundary>");
         }
 
         // ---- Operators ----
@@ -759,6 +776,12 @@ fn pp_oneline(expr: &RcExpr, buf: &mut String) {
             buf.push_str(" { ... } else { ... }");
         }
         EvmExpr::DoWhile(..) => buf.push_str("do { ... } while(...)"),
+        EvmExpr::LoopControl(control) => buf.push_str(match control {
+            LoopControl::Break => "break",
+            LoopControl::Continue => "continue",
+            LoopControl::ContinueTarget => "<continue target>",
+        }),
+        EvmExpr::LoopBoundary(_) => buf.push_str("<loop state boundary>"),
         EvmExpr::Concat(..) => {
             let mut stmts = Vec::new();
             flatten_concat(expr, &mut stmts);

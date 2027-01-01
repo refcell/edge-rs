@@ -190,6 +190,8 @@ fn cleanup_expr(expr: &RcExpr) -> RcExpr {
         | EvmExpr::Drop(..)
         | EvmExpr::Selector(..)
         | EvmExpr::StorageField(..)
+        | EvmExpr::LoopBoundary(..)
+        | EvmExpr::LoopControl(..)
         | EvmExpr::MemRegion(..) => Rc::clone(expr),
     }
 }

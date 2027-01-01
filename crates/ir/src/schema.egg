@@ -165,6 +165,12 @@
 ;; loops while pred is true
 (constructor DoWhile (EvmExpr EvmExpr) EvmExpr)
 
+;; 循环体中的 break、continue 或 continue 目标位置
+(datatype LoopControlKind (LoopBreak) (LoopContinue) (LoopContinueTarget))
+(constructor LoopControl (LoopControlKind) EvmExpr)
+;; 循环边界处不透明的状态流屏障
+(constructor LoopBoundary (EvmExpr) EvmExpr)
+
 ;; ============================================================
 ;; EVM Environment Operations
 ;; ============================================================

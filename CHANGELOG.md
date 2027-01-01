@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Implemented `break` and `continue` for `loop`, `while`, `for`, and `do-while`, including nested loops.
+
+### Changed
+
+- Added loop-control variants to the public `edge-ir` expression enum. Downstream exhaustive matches may need updating.
+
 ## [0.1.6] - 2025-03-04
 
 ### Added

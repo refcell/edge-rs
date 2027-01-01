@@ -358,6 +358,8 @@ fn replace_sloads_inline_match(
         | EvmExpr::Empty(..)
         | EvmExpr::Var(..)
         | EvmExpr::Drop(..)
+        | EvmExpr::LoopControl(..)
+        | EvmExpr::LoopBoundary(..)
         | EvmExpr::Selector(..)
         | EvmExpr::StorageField(..)
         | EvmExpr::MemRegion(..) => Rc::clone(expr),
@@ -1175,6 +1177,8 @@ fn replace_storage(expr: &RcExpr, key: &SlotKey, var_name: &str, replace_stores:
         | EvmExpr::Empty(..)
         | EvmExpr::Var(_)
         | EvmExpr::Drop(_)
+        | EvmExpr::LoopControl(..)
+        | EvmExpr::LoopBoundary(..)
         | EvmExpr::Selector(_)
         | EvmExpr::StorageField(..)
         | EvmExpr::MemRegion(..) => Rc::clone(expr),
