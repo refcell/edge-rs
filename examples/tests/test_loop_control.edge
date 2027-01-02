@@ -5,6 +5,7 @@ abi ILoopControl {
     fn for_continue_loop() -> (u256);
     fn do_while_break_loop() -> (u256);
     fn do_while_continue_loop() -> (u256);
+    fn loop_break_continue_loop() -> (u256);
     fn nested_break_loop() -> (u256);
     fn direct_break_loop() -> (u256);
     fn direct_continue_loop() -> (u256);
@@ -118,6 +119,18 @@ contract LoopControl {
             accumulator = accumulator + counter;
         } while (counter < 5);
         return accumulator;
+    }
+
+    pub fn loop_break_continue_loop() -> (u256) {
+        counter = 0;
+        loop {
+            counter = counter + 1;
+            if (counter < 3) {
+                continue;
+            }
+            break;
+        }
+        return counter;
     }
 
     pub fn nested_break_loop() -> (u256) {

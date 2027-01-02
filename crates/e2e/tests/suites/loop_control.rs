@@ -102,6 +102,64 @@ fn test_do_while_loop_control_runtime() {
 }
 
 #[test]
+fn test_infinite_loop_control_runtime() {
+    for opt_level in 0..=3 {
+        let bytecode = compile_contract_opt("examples/tests/test_loop_control.edge", opt_level);
+        let mut evm = EvmHandle::new(bytecode);
+
+        let result = evm.call(calldata(selector("loop_break_continue_loop()"), &[]));
+        assert!(
+            result.success,
+            "loop_break_continue_loop reverted at O{opt_level}, gas used {}",
+            result.gas_used
+        );
+        assert_eq!(
+            decode_u256(&result.output),
+            3,
+            "loop_break_continue_loop at O{opt_level}"
+        );
+    }
+}
+
+#[test]
+fn test_parallel_o1_compiles_produce_identical_bytecode() {
+    use std::sync::{Arc, Barrier};
+
+    let barrier = Arc::new(Barrier::new(4));
+    let handles: Vec<_> = (0..4)
+        .map(|_| {
+            let barrier = Arc::clone(&barrier);
+            std::thread::spawn(move || {
+                barrier.wait();
+                compile_contract_opt("examples/tests/test_loop_control.edge", 1)
+            })
+        })
+        .collect();
+    let bytecodes: Vec<_> = handles
+        .into_iter()
+        .map(|handle| handle.join().expect("parallel compilation panicked"))
+        .collect();
+
+    for (index, bytecode) in bytecodes.iter().enumerate().skip(1) {
+        if bytecode != &bytecodes[0] {
+            let first_difference = bytecode
+                .iter()
+                .zip(&bytecodes[0])
+                .position(|(left, right)| left != right)
+                .unwrap_or(bytecode.len().min(bytecodes[0].len()));
+            let start = first_difference.saturating_sub(350);
+            panic!(
+                "O1 compilation {index} differed at byte {first_difference} (lengths {} and {}).\nBaseline:\n{:?}\nOutput:\n{:?}",
+                bytecode.len(),
+                bytecodes[0].len(),
+                &bytecodes[0][start..bytecodes[0].len().min(first_difference + 700)],
+                &bytecode[start..bytecode.len().min(first_difference + 700)]
+            );
+        }
+    }
+}
+
+#[test]
 fn test_nested_break_targets_innermost_loop() {
     for opt_level in 0..=3 {
         let bytecode = compile_contract_opt("examples/tests/test_loop_control.edge", opt_level);

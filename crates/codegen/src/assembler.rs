@@ -218,8 +218,8 @@ impl Assembler {
             }
         }
 
-        // Remove dead labels: Label(X) that no jump/push references anymore.
-        // Also remove the JumpTo that follows a dead label (and intervening comments).
+        // Remove labels with no jump/push references. Keep the following
+        // instructions because code may reach them by falling through.
         use std::collections::HashSet;
         let referenced: HashSet<String> = self
             .instructions
@@ -237,22 +237,7 @@ impl Assembler {
         while i < self.instructions.len() {
             if let AsmInstruction::Label(ref label) = self.instructions[i] {
                 if !referenced.contains(label) {
-                    // Mark label and subsequent comments + JumpTo for removal
                     keep[i] = false;
-                    let mut j = i + 1;
-                    while j < self.instructions.len() {
-                        match &self.instructions[j] {
-                            AsmInstruction::Comment(_) => {
-                                keep[j] = false;
-                                j += 1;
-                            }
-                            AsmInstruction::JumpTo(_) => {
-                                keep[j] = false;
-                                break;
-                            }
-                            _ => break,
-                        }
-                    }
                 }
             }
             i += 1;
@@ -677,5 +662,31 @@ mod tests {
         assert_eq!(l1, "loop_0");
         assert_eq!(l2, "loop_1");
         assert_eq!(l3, "end_2");
+    }
+
+    #[test]
+    fn test_thread_jumps_preserves_fallthrough_jump_after_dead_label() {
+        let mut asm = Assembler::new();
+        asm.emit_push_usize(1);
+        asm.emit(AsmInstruction::JumpITo("else".to_owned()));
+        asm.emit(AsmInstruction::JumpTo("continue".to_owned()));
+        asm.emit(AsmInstruction::JumpTo("end_if".to_owned()));
+        asm.emit(AsmInstruction::Label("else".to_owned()));
+        asm.emit(AsmInstruction::Label("end_if".to_owned()));
+        asm.emit(AsmInstruction::JumpTo("loop_end".to_owned()));
+        asm.emit(AsmInstruction::Label("continue".to_owned()));
+        asm.emit(AsmInstruction::JumpTo("loop_start".to_owned()));
+        asm.emit(AsmInstruction::Label("loop_start".to_owned()));
+        asm.emit(AsmInstruction::Label("loop_end".to_owned()));
+        asm.emit_op(Opcode::Stop);
+
+        asm.thread_jumps();
+
+        let loop_end_jumps = asm
+            .instructions
+            .iter()
+            .filter(|inst| matches!(inst, AsmInstruction::JumpTo(target) if target == "loop_end"))
+            .count();
+        assert_eq!(loop_end_jumps, 2);
     }
 }

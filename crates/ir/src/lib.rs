@@ -1320,7 +1320,10 @@ pub fn lower_and_optimize(
 
         // Collect immutable variable names for bound propagation in egglog
         let t_phase = std::time::Instant::now();
-        let immutable_vars = var_opt::collect_immutable_vars(&contract.runtime);
+        let mut immutable_vars: Vec<_> = var_opt::collect_immutable_vars(&contract.runtime)
+            .into_iter()
+            .collect();
+        immutable_vars.sort_unstable();
         let immutable_facts: String = immutable_vars
             .iter()
             .map(|name| format!("(ImmutableVar \"{name}\")\n"))
@@ -1341,6 +1344,26 @@ pub fn lower_and_optimize(
             func_lets.push_str(&format!("(let __fn_{i} {func_sexp})\n"));
         }
         tracing::debug!("      func_lets: {:?}", t_phase.elapsed());
+
+        if shared_lets.contains("(LoopControl ")
+            || runtime_sexp.contains("(LoopControl ")
+            || func_lets.contains("(LoopControl ")
+        {
+            // egglog 尚未建模循环控制副作用，保留已降低的控制流。
+            tracing::debug!(
+                "    [{}] skipping egglog optimization for loop-control IR",
+                contract.name
+            );
+            optimized_contracts.push(EvmContract {
+                name: contract.name.clone(),
+                storage_fields: contract.storage_fields.clone(),
+                constructor: Rc::clone(&contract.constructor),
+                runtime: Rc::clone(&contract.runtime),
+                internal_functions: contract.internal_functions.clone(),
+                memory_high_water: contract.memory_high_water,
+            });
+            continue;
+        }
 
         let t_phase = std::time::Instant::now();
         let egglog_program = format!(
