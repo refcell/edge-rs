@@ -11,7 +11,8 @@ use std::{
 };
 
 use crate::schema::{
-    EvmBaseType, EvmBinaryOp, EvmConstant, EvmContext, EvmExpr, EvmTernaryOp, EvmType, RcExpr,
+    EvmBaseType, EvmBinaryOp, EvmConstant, EvmContext, EvmExpr, EvmTernaryOp, EvmType, LoopControl,
+    RcExpr,
 };
 
 /// Which kind of storage operation.
@@ -59,6 +60,15 @@ pub fn hoist_program(program: &mut crate::schema::EvmProgram) {
 ///   `SStore(0, 0+1); return (0+1)`
 pub fn forward_stores_program(program: &mut crate::schema::EvmProgram) {
     for contract in &mut program.contracts {
+        if contains_loop_control(&contract.runtime)
+            || contract
+                .internal_functions
+                .iter()
+                .any(contains_loop_control)
+        {
+            // 保留含循环控制的存储状态流，避免直线转发跨越跳转语句。
+            continue;
+        }
         contract.runtime = forward_stores_expr(&contract.runtime);
         for func in &mut contract.internal_functions {
             *func = forward_stores_expr(func);
@@ -155,8 +165,8 @@ fn forward_chain(stmts: Vec<&RcExpr>) -> Vec<RcExpr> {
         // Update known values if this is a top-level SStore
         if let Some((key, val)) = match_sstore_const_slot(&fwd) {
             known.insert(key, val);
-        } else if might_modify_storage(&fwd) {
-            // If/DoWhile/ExtCall might change storage — invalidate all knowledge
+        } else if might_modify_storage(&fwd) || contains_loop_control(&fwd) {
+            // 分支、循环控制和外部调用会改变或终止当前状态流。
             known.clear();
         }
 
@@ -177,8 +187,8 @@ fn forward_chain(stmts: Vec<&RcExpr>) -> Vec<RcExpr> {
             later_stored.remove(key);
         }
 
-        // ExtCall/If/DoWhile might observe storage — flush
-        if might_observe_storage(stmt) {
+        // 分支、循环控制和外部调用可能观察存储状态。
+        if might_observe_storage(stmt) || contains_loop_control(stmt) {
             later_stored.clear();
         }
 
@@ -198,6 +208,26 @@ fn forward_chain(stmts: Vec<&RcExpr>) -> Vec<RcExpr> {
         .filter(|(i, _)| keep[*i])
         .map(|(_, s)| s)
         .collect()
+}
+
+fn contains_loop_control(expr: &RcExpr) -> bool {
+    match expr.as_ref() {
+        EvmExpr::LoopControl(LoopControl::Break | LoopControl::Continue) => true,
+        EvmExpr::Concat(a, b) | EvmExpr::DoWhile(a, b) => {
+            contains_loop_control(a) || contains_loop_control(b)
+        }
+        EvmExpr::If(cond, inputs, then_body, else_body) => {
+            contains_loop_control(cond)
+                || contains_loop_control(inputs)
+                || contains_loop_control(then_body)
+                || contains_loop_control(else_body)
+        }
+        EvmExpr::LetBind(_, init, body) => {
+            contains_loop_control(init) || contains_loop_control(body)
+        }
+        EvmExpr::Function(_, _, _, body) => contains_loop_control(body),
+        _ => false,
+    }
 }
 
 /// Replace SLoad/TLoad with known values, recursing into inline parts only.
@@ -358,6 +388,8 @@ fn replace_sloads_inline_match(
         | EvmExpr::Empty(..)
         | EvmExpr::Var(..)
         | EvmExpr::Drop(..)
+        | EvmExpr::LoopControl(..)
+        | EvmExpr::LoopBoundary(..)
         | EvmExpr::Selector(..)
         | EvmExpr::StorageField(..)
         | EvmExpr::MemRegion(..) => Rc::clone(expr),
@@ -1175,6 +1207,8 @@ fn replace_storage(expr: &RcExpr, key: &SlotKey, var_name: &str, replace_stores:
         | EvmExpr::Empty(..)
         | EvmExpr::Var(_)
         | EvmExpr::Drop(_)
+        | EvmExpr::LoopControl(..)
+        | EvmExpr::LoopBoundary(..)
         | EvmExpr::Selector(_)
         | EvmExpr::StorageField(..)
         | EvmExpr::MemRegion(..) => Rc::clone(expr),
@@ -1189,6 +1223,7 @@ fn replace_storage(expr: &RcExpr, key: &SlotKey, var_name: &str, replace_stores:
 mod tests {
     use super::*;
     use crate::ast_helpers;
+    use crate::schema::LoopControl;
 
     fn ctx() -> EvmContext {
         EvmContext::InFunction("test".to_owned())
@@ -1271,5 +1306,41 @@ mod tests {
             contains_var_store(&result),
             "expected VarStore in hoisted loop"
         );
+    }
+
+    #[test]
+    fn test_loop_control_keeps_preceding_storage_write() {
+        for control in [LoopControl::Break, LoopControl::Continue] {
+            let slot = ast_helpers::const_int(0, ctx());
+            let before = ast_helpers::sstore(
+                Rc::clone(&slot),
+                ast_helpers::const_int(1, ctx()),
+                state_placeholder(),
+            );
+            let after =
+                ast_helpers::sstore(slot, ast_helpers::const_int(2, ctx()), state_placeholder());
+            let expr = Rc::new(EvmExpr::Concat(
+                Rc::new(EvmExpr::Concat(
+                    before,
+                    Rc::new(EvmExpr::LoopControl(control)),
+                )),
+                after,
+            ));
+
+            let result = forward_stores_expr(&expr);
+            let EvmExpr::Concat(first, _) = result.as_ref() else {
+                panic!("expected a Concat, got {result:?}");
+            };
+            let EvmExpr::Concat(before_control, _) = first.as_ref() else {
+                panic!("expected a storage write before loop control, got {first:?}");
+            };
+            assert!(
+                matches!(
+                    before_control.as_ref(),
+                    EvmExpr::Top(EvmTernaryOp::SStore, ..)
+                ),
+                "storage write before {control:?} was removed: {result:?}"
+            );
+        }
     }
 }

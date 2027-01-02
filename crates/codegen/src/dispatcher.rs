@@ -72,6 +72,8 @@ fn contains_dyn_alloc_inner(
         | EvmExpr::Empty(_, _)
         | EvmExpr::StorageField(_, _, _)
         | EvmExpr::MemRegion(_, _)
+        | EvmExpr::LoopControl(_)
+        | EvmExpr::LoopBoundary(_)
         | EvmExpr::Selector(_) => false,
     }
 }

@@ -21,6 +21,15 @@
       ((HasType e ty))
       :ruleset type-propagation)
 
+;; 循环控制语句不产生值。
+(rule ((= e (LoopControl control)))
+      ((HasType e (Base (UnitT))))
+      :ruleset type-propagation)
+;; 循环边界保留状态令牌类型。
+(rule ((= e (LoopBoundary state)) (HasType state (Base (StateT))))
+      ((HasType e (Base (StateT))))
+      :ruleset type-propagation)
+
 ;; Selector: always u256 (4 bytes, but pushed as 256-bit value on EVM)
 (rule ((= e (Selector s)))
       ((HasType e (Base (UIntT 256))))

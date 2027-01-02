@@ -394,6 +394,8 @@ fn forward_expr(expr: &RcExpr, state: &mut ForwardState<'_>) -> RcExpr {
         | EvmExpr::Empty(..)
         | EvmExpr::Var(_)
         | EvmExpr::Drop(_)
+        | EvmExpr::LoopControl(..)
+        | EvmExpr::LoopBoundary(..)
         | EvmExpr::Selector(_)
         | EvmExpr::StorageField(..) => Rc::clone(expr),
     }

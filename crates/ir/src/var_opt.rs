@@ -159,7 +159,9 @@ fn collect_allocations_inner(
         | EvmExpr::Empty(..)
         | EvmExpr::Var(_)
         | EvmExpr::Drop(_)
+        | EvmExpr::LoopControl(..)
         | EvmExpr::Selector(_)
+        | EvmExpr::LoopBoundary(..)
         | EvmExpr::StorageField(..)
         | EvmExpr::MemRegion(..) => {}
         EvmExpr::InlineAsm(inputs, ..) => {
@@ -433,8 +435,10 @@ fn rebuild_children_memo(expr: &RcExpr, cache: &mut HashMap<usize, RcExpr>) -> R
         | EvmExpr::Empty(..)
         | EvmExpr::Var(_)
         | EvmExpr::Drop(_)
+        | EvmExpr::LoopControl(..)
         | EvmExpr::Selector(_)
         | EvmExpr::StorageField(..)
+        | EvmExpr::LoopBoundary(..)
         | EvmExpr::MemRegion(..) => Rc::clone(expr),
         EvmExpr::InlineAsm(inputs, hex, num_outputs) => {
             let new_inputs: Vec<_> = inputs
@@ -622,9 +626,11 @@ fn analyze_var_compute(
         | EvmExpr::Const(..)
         | EvmExpr::Arg(..)
         | EvmExpr::Empty(..)
+        | EvmExpr::LoopControl(..)
         | EvmExpr::Selector(_)
         | EvmExpr::Drop(_)
         | EvmExpr::StorageField(..)
+        | EvmExpr::LoopBoundary(..)
         | EvmExpr::MemRegion(..) => VarInfo::default(),
         EvmExpr::InlineAsm(inputs, ..) => {
             let mut info = VarInfo::default();
@@ -796,6 +802,8 @@ fn is_pure(expr: &RcExpr) -> bool {
         | EvmExpr::Log(..)
         | EvmExpr::Revert(..)
         | EvmExpr::ReturnOp(..)
+        | EvmExpr::LoopControl(..)
+        | EvmExpr::LoopBoundary(..)
         | EvmExpr::ExtCall(..)
         | EvmExpr::DoWhile(..)
         | EvmExpr::Call(..)
@@ -916,8 +924,10 @@ fn collect_immutable_vars_inner(
         | EvmExpr::Empty(..)
         | EvmExpr::Var(_)
         | EvmExpr::Drop(_)
+        | EvmExpr::LoopControl(..)
         | EvmExpr::Selector(_)
         | EvmExpr::StorageField(..)
+        | EvmExpr::LoopBoundary(..)
         | EvmExpr::MemRegion(..) => {}
         EvmExpr::InlineAsm(inputs, ..) => {
             for input in inputs {
@@ -1189,6 +1199,9 @@ fn references_var_inner_uncached(
             references_var_inner(inputs, name, follow_state, cache)
                 || references_var_inner(body, name, follow_state, cache)
         }
+        EvmExpr::LoopBoundary(state) => {
+            follow_state && references_var_inner(state, name, follow_state, cache)
+        }
         EvmExpr::EnvRead(_, s) => {
             if follow_state {
                 references_var_inner(s, name, follow_state, cache)
@@ -1233,6 +1246,7 @@ fn references_var_inner_uncached(
         EvmExpr::Const(..)
         | EvmExpr::Arg(..)
         | EvmExpr::Empty(..)
+        | EvmExpr::LoopControl(..)
         | EvmExpr::Selector(_)
         | EvmExpr::StorageField(..)
         | EvmExpr::MemRegion(..) => false,
@@ -1646,6 +1660,8 @@ fn substitute_var_inner(
         | EvmExpr::Selector(_)
         | EvmExpr::Drop(_)
         | EvmExpr::StorageField(..)
+        | EvmExpr::LoopControl(..)
+        | EvmExpr::LoopBoundary(..)
         | EvmExpr::MemRegion(..) => Rc::clone(expr),
         EvmExpr::InlineAsm(inputs, hex, num_outputs) => {
             let new_inputs: Vec<_> = inputs

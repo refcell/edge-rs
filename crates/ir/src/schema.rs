@@ -269,6 +269,17 @@ pub enum EvmEnvOp {
     ReturnDataSize,
 }
 
+/// 循环体发出的控制转移。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoopControl {
+    /// 退出当前循环。
+    Break,
+    /// 开始下一轮循环。
+    Continue,
+    /// 标记 continue 转移恢复执行的位置。
+    ContinueTarget,
+}
+
 // ============================================================
 // Expressions
 // ============================================================
@@ -303,6 +314,10 @@ pub enum EvmExpr {
     If(RcExpr, RcExpr, RcExpr, RcExpr),
     /// Do-while loop: (inputs, `pred_and_body`)
     DoWhile(RcExpr, RcExpr),
+    /// 循环体中的 break、continue 或 continue 目标位置。
+    LoopControl(LoopControl),
+    /// 循环边界处不透明的状态流屏障。
+    LoopBoundary(RcExpr),
 
     // ---- EVM environment ----
     /// Nullary environment read: (op, state) -> (value, state)

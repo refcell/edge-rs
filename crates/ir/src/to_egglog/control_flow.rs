@@ -5,11 +5,19 @@ use std::rc::Rc;
 use super::{references_any_var, AstToEgglog, Scope, VarBinding};
 use crate::{
     ast_helpers,
-    schema::{DataLocation, EvmBaseType, EvmExpr, EvmType, RcExpr},
+    schema::{DataLocation, EvmBaseType, EvmExpr, EvmType, LoopControl, RcExpr},
     IrError,
 };
 
 impl AstToEgglog {
+    fn begin_loop_state(&mut self) {
+        self.current_state = Rc::new(EvmExpr::LoopBoundary(Rc::clone(&self.current_state)));
+    }
+
+    fn end_loop_state(&mut self) {
+        self.current_state = Rc::new(EvmExpr::LoopBoundary(Rc::clone(&self.current_state)));
+    }
+
     /// Lower if/else chains.
     pub(crate) fn lower_if_else(
         &mut self,
@@ -121,14 +129,25 @@ impl AstToEgglog {
         loop_block: &edge_ast::LoopBlock,
     ) -> Result<RcExpr, IrError> {
         let cond_ir = self.lower_expr(cond)?;
-        let body_ir = self.lower_loop_block(loop_block)?;
+        self.begin_loop_state();
+        let loop_cond_ir = self.lower_expr(cond)?;
+        let (body_ir, has_continue) = self.lower_loop_block(loop_block)?;
+        let body_ir = if has_continue {
+            ast_helpers::concat(
+                body_ir,
+                Rc::new(EvmExpr::LoopControl(LoopControl::ContinueTarget)),
+            )
+        } else {
+            body_ir
+        };
         // while(cond) { body } -> if(cond) { do { body; cond } while(top) }
         // Body side effects (SSTORE) must run BEFORE condition is re-evaluated
-        let pred_and_body = ast_helpers::concat(body_ir, Rc::clone(&cond_ir));
+        let pred_and_body = ast_helpers::concat(body_ir, loop_cond_ir);
         let inputs =
             ast_helpers::empty(EvmType::Base(EvmBaseType::UnitT), self.current_ctx.clone());
         let loop_ir = ast_helpers::do_while(Rc::clone(&inputs), pred_and_body);
         let empty = ast_helpers::empty(EvmType::Base(EvmBaseType::UnitT), self.current_ctx.clone());
+        self.end_loop_state();
         Ok(ast_helpers::if_then_else(cond_ir, inputs, loop_ir, empty))
     }
 
@@ -197,15 +216,29 @@ impl AstToEgglog {
             }
         }
 
-        // Condition (default true if absent)
-        let cond_ir = if let Some(cond_expr) = cond {
+        // 先检查初始条件，缺省时按 true 处理。
+        let initial_cond_ir = if let Some(cond_expr) = cond {
+            self.lower_expr(cond_expr)?
+        } else {
+            ast_helpers::const_bool(true, self.current_ctx.clone())
+        };
+        self.begin_loop_state();
+        let loop_cond_ir = if let Some(cond_expr) = cond {
             self.lower_expr(cond_expr)?
         } else {
             ast_helpers::const_bool(true, self.current_ctx.clone())
         };
 
         // Body + update
-        let body_ir = self.lower_loop_block(loop_block)?;
+        let (loop_body_ir, has_continue) = self.lower_loop_block(loop_block)?;
+        let body_ir = if has_continue {
+            ast_helpers::concat(
+                loop_body_ir,
+                Rc::new(EvmExpr::LoopControl(LoopControl::ContinueTarget)),
+            )
+        } else {
+            loop_body_ir
+        };
         let update_ir = if let Some(update_stmt) = update {
             self.lower_stmt(update_stmt)?
         } else {
@@ -215,7 +248,7 @@ impl AstToEgglog {
         // Combine: pred_and_body = (body, update, cond)
         // Body + update run BEFORE condition is re-evaluated
         let pred_and_body =
-            ast_helpers::concat(ast_helpers::concat(body_ir, update_ir), Rc::clone(&cond_ir));
+            ast_helpers::concat(ast_helpers::concat(body_ir, update_ir), loop_cond_ir);
 
         let inputs =
             ast_helpers::empty(EvmType::Base(EvmBaseType::UnitT), self.current_ctx.clone());
@@ -223,7 +256,8 @@ impl AstToEgglog {
         let empty = ast_helpers::empty(EvmType::Base(EvmBaseType::UnitT), self.current_ctx.clone());
 
         // Build: init_stmts ; if (cond) { do-while } else { empty }
-        let mut result = ast_helpers::if_then_else(cond_ir, inputs, loop_ir, empty);
+        let mut result = ast_helpers::if_then_else(initial_cond_ir, inputs, loop_ir, empty);
+        self.end_loop_state();
 
         // Prepend any non-VarDecl init statements (e.g., the initial assignment i = 0)
         for init_ir in init_stmts.into_iter().rev() {
@@ -247,13 +281,24 @@ impl AstToEgglog {
         &mut self,
         loop_block: &edge_ast::LoopBlock,
     ) -> Result<RcExpr, IrError> {
-        let body_ir = self.lower_loop_block(loop_block)?;
+        self.begin_loop_state();
+        let (body_ir, has_continue) = self.lower_loop_block(loop_block)?;
+        let body_ir = if has_continue {
+            ast_helpers::concat(
+                body_ir,
+                Rc::new(EvmExpr::LoopControl(LoopControl::ContinueTarget)),
+            )
+        } else {
+            body_ir
+        };
         let true_const = ast_helpers::const_bool(true, self.current_ctx.clone());
         // Body runs first, then always-true condition
         let pred_and_body = ast_helpers::concat(body_ir, true_const);
         let inputs =
             ast_helpers::empty(EvmType::Base(EvmBaseType::UnitT), self.current_ctx.clone());
-        Ok(ast_helpers::do_while(inputs, pred_and_body))
+        let loop_ir = ast_helpers::do_while(inputs, pred_and_body);
+        self.end_loop_state();
+        Ok(loop_ir)
     }
 
     /// Lower a do-while loop.
@@ -262,13 +307,25 @@ impl AstToEgglog {
         loop_block: &edge_ast::LoopBlock,
         cond: &edge_ast::Expr,
     ) -> Result<RcExpr, IrError> {
-        let body_ir = self.lower_loop_block(loop_block)?;
+        self.begin_loop_state();
+        let (body_ir, has_continue) = self.lower_loop_block(loop_block)?;
+        let body_ir = if has_continue {
+            ast_helpers::concat(
+                body_ir,
+                Rc::new(EvmExpr::LoopControl(LoopControl::ContinueTarget)),
+            )
+        } else {
+            body_ir
+        };
+        self.current_state = Rc::new(EvmExpr::LoopBoundary(Rc::clone(&self.current_state)));
         let cond_ir = self.lower_expr(cond)?;
         // Body runs first, then condition is evaluated
         let pred_and_body = ast_helpers::concat(body_ir, cond_ir);
         let inputs =
             ast_helpers::empty(EvmType::Base(EvmBaseType::UnitT), self.current_ctx.clone());
-        Ok(ast_helpers::do_while(inputs, pred_and_body))
+        let loop_ir = ast_helpers::do_while(inputs, pred_and_body);
+        self.end_loop_state();
+        Ok(loop_ir)
     }
 
     /// Lower a loop block.
@@ -279,7 +336,17 @@ impl AstToEgglog {
     pub(crate) fn lower_loop_block(
         &mut self,
         block: &edge_ast::LoopBlock,
-    ) -> Result<RcExpr, IrError> {
+    ) -> Result<(RcExpr, bool), IrError> {
+        self.loop_scopes.push(super::LoopScope {
+            inline_depth: self.inline_depth,
+            has_continue: false,
+        });
+        let result = self.lower_loop_block_inner(block);
+        let loop_scope = self.loop_scopes.pop().expect("loop scope stack empty");
+        result.map(|body| (body, loop_scope.has_continue))
+    }
+
+    fn lower_loop_block_inner(&mut self, block: &edge_ast::LoopBlock) -> Result<RcExpr, IrError> {
         // First pass: scan for VarDecl names
         let var_decl_names: Vec<String> = block
             .items
@@ -296,29 +363,21 @@ impl AstToEgglog {
         // Lower all items
         let mut stmts: Vec<RcExpr> = Vec::new();
         for item in &block.items {
+            let state_before = Rc::clone(&self.current_state);
             let item_ir = match item {
                 edge_ast::LoopItem::Stmt(stmt) => self.lower_stmt(stmt)?,
                 edge_ast::LoopItem::Expr(expr) => self.lower_expr(expr)?,
                 edge_ast::LoopItem::Break(span) => {
-                    self.warnings.push(
-                        edge_diagnostics::Diagnostic::warning(
-                            "`break` is not yet implemented and will be ignored",
-                        )
-                        .with_label(span.clone(), "has no effect"),
-                    );
-                    continue;
+                    self.lower_loop_control(LoopControl::Break, span)
                 }
                 edge_ast::LoopItem::Continue(span) => {
-                    self.warnings.push(
-                        edge_diagnostics::Diagnostic::warning(
-                            "`continue` is not yet implemented and will be ignored",
-                        )
-                        .with_label(span.clone(), "has no effect"),
-                    );
-                    continue;
+                    self.lower_loop_control(LoopControl::Continue, span)
                 }
             };
             stmts.push(item_ir);
+            if !Rc::ptr_eq(&state_before, &self.current_state) {
+                self.current_state = Rc::new(EvmExpr::LoopBoundary(Rc::clone(&self.current_state)));
+            }
         }
 
         if stmts.is_empty() {
@@ -379,5 +438,38 @@ impl AstToEgglog {
         }
 
         Ok(result)
+    }
+
+    pub(crate) fn lower_loop_control(
+        &mut self,
+        control: LoopControl,
+        span: &edge_types::span::Span,
+    ) -> RcExpr {
+        let valid_scope = self
+            .loop_scopes
+            .last()
+            .is_some_and(|scope| scope.inline_depth == self.inline_depth);
+        if valid_scope {
+            if control == LoopControl::Continue {
+                self.loop_scopes
+                    .last_mut()
+                    .expect("loop scope stack empty")
+                    .has_continue = true;
+            }
+            Rc::new(EvmExpr::LoopControl(control))
+        } else {
+            let keyword = match control {
+                LoopControl::Break => "`break`",
+                LoopControl::Continue => "`continue`",
+                LoopControl::ContinueTarget => unreachable!(),
+            };
+            self.warnings.push(
+                edge_diagnostics::Diagnostic::warning(format!(
+                    "{keyword} is not inside a loop and will be ignored"
+                ))
+                .with_label(span.clone(), "has no effect"),
+            );
+            ast_helpers::empty(EvmType::Base(EvmBaseType::UnitT), self.current_ctx.clone())
+        }
     }
 }

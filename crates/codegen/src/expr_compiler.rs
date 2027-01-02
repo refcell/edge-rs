@@ -11,7 +11,8 @@ use std::{
 
 use edge_ir::{
     schema::{
-        EvmBinaryOp, EvmConstant, EvmEnvOp, EvmExpr, EvmTernaryOp, EvmType, EvmUnaryOp, RcExpr,
+        EvmBinaryOp, EvmConstant, EvmEnvOp, EvmExpr, EvmTernaryOp, EvmType, EvmUnaryOp,
+        LoopControl, RcExpr,
     },
     var_opt::{AllocationMode, VarAllocation},
 };
@@ -23,6 +24,18 @@ use crate::{
 
 /// Base memory offset for `LetBind` scratch storage.
 const LET_BIND_BASE_OFFSET: usize = 0x80;
+
+#[derive(Debug, Clone)]
+struct LoopTarget {
+    break_label: String,
+    continue_label: String,
+    stack_depth: usize,
+    stack_vars: HashMap<String, usize>,
+    let_bindings: HashMap<String, usize>,
+    free_slots: Vec<usize>,
+    remaining_reads: HashMap<String, usize>,
+    was_dead: bool,
+}
 
 /// Compiles IR expressions into EVM assembly instructions.
 #[derive(Debug)]
@@ -50,6 +63,8 @@ pub struct ExprCompiler<'a> {
     halting_context: bool,
     /// Current EVM stack depth (number of values on the stack, tracked for DUP indexing)
     stack_depth: usize,
+    /// 当前生效的循环跳转目标，栈顶为最内层循环。
+    loop_targets: Vec<LoopTarget>,
     /// Label for shared overflow revert trampoline (lazily created)
     overflow_revert_label: Option<String>,
     /// Label for shared revert(0,0) trampoline (lazily created)
@@ -109,6 +124,7 @@ impl<'a> ExprCompiler<'a> {
             in_dead_code: false,
             halting_context: false,
             stack_depth: 0,
+            loop_targets: Vec::new(),
             overflow_revert_label: None,
             revert_trampoline_label: None,
             fn_info: HashMap::new(),
@@ -308,7 +324,7 @@ impl<'a> ExprCompiler<'a> {
                 );
             }
 
-            EvmExpr::Empty(_, _) | EvmExpr::StorageField(_, _, _) => {
+            EvmExpr::Empty(_, _) | EvmExpr::StorageField(_, _, _) | EvmExpr::LoopBoundary(_) => {
                 // Empty: unit — no value on stack.
                 // StorageField: declarations don't emit code.
                 // No-ops.
@@ -407,6 +423,7 @@ impl<'a> ExprCompiler<'a> {
             EvmExpr::DoWhile(inputs, pred_and_body) => {
                 self.compile_do_while(inputs, pred_and_body);
             }
+            EvmExpr::LoopControl(control) => self.compile_loop_control(*control),
 
             EvmExpr::EnvRead(op, _state) => {
                 self.compile_env_read(op);
@@ -1445,7 +1462,9 @@ impl<'a> ExprCompiler<'a> {
     /// Check if an expression is guaranteed to halt (ends with RETURN or REVERT).
     fn expr_definitely_halts(expr: &EvmExpr) -> bool {
         match expr {
-            EvmExpr::ReturnOp(_, _, _) | EvmExpr::Revert(_, _, _) => true,
+            EvmExpr::ReturnOp(_, _, _)
+            | EvmExpr::Revert(_, _, _)
+            | EvmExpr::LoopControl(LoopControl::Break | LoopControl::Continue) => true,
             EvmExpr::Concat(a, b) => {
                 Self::expr_definitely_halts(a) || Self::expr_definitely_halts(b)
             }
@@ -1538,12 +1557,78 @@ impl<'a> ExprCompiler<'a> {
     /// Compile a do-while loop.
     fn compile_do_while(&mut self, inputs: &RcExpr, pred_and_body: &RcExpr) {
         let loop_label = self.asm.fresh_label("loop");
+        let continue_label = self.asm.fresh_label("loop_continue");
+        let end_label = self.asm.fresh_label("loop_end");
 
         self.compile_expr(inputs);
+        let loop_stack_depth = self.stack_depth;
+        let stack_vars_before = self.stack_vars.clone();
+        let let_bindings_before = self.let_bindings.clone();
+        let free_slots_before = self.free_slots.clone();
+        let remaining_reads_before = self.remaining_reads.clone();
+        let was_dead = self.in_dead_code;
+
         self.asm.emit(AsmInstruction::Label(loop_label.clone()));
+
+        for name in stack_vars_before.keys() {
+            if let Some(count) = self.remaining_reads.get_mut(name) {
+                *count = usize::MAX;
+            }
+        }
+        self.loop_targets.push(LoopTarget {
+            break_label: end_label.clone(),
+            continue_label,
+            stack_depth: loop_stack_depth,
+            stack_vars: stack_vars_before.clone(),
+            let_bindings: let_bindings_before.clone(),
+            free_slots: free_slots_before.clone(),
+            remaining_reads: self.remaining_reads.clone(),
+            was_dead,
+        });
         self.compile_expr(pred_and_body);
         self.asm.emit(AsmInstruction::JumpITo(loop_label));
         self.stack_depth -= 1; // JumpITo: net -1 (condition consumed)
+
+        self.loop_targets.pop().expect("loop target stack empty");
+        self.asm.emit(AsmInstruction::Label(end_label));
+        self.stack_depth = loop_stack_depth;
+        self.stack_vars = stack_vars_before;
+        self.let_bindings = let_bindings_before;
+        self.free_slots = free_slots_before;
+        self.remaining_reads = remaining_reads_before;
+        self.in_dead_code = was_dead;
+    }
+
+    fn compile_loop_control(&mut self, control: LoopControl) {
+        let target = self
+            .loop_targets
+            .last()
+            .cloned()
+            .expect("loop control reached codegen without an active loop");
+
+        if control == LoopControl::ContinueTarget {
+            self.asm.emit(AsmInstruction::Label(target.continue_label));
+            self.stack_depth = target.stack_depth;
+            self.stack_vars = target.stack_vars;
+            self.let_bindings = target.let_bindings;
+            self.free_slots = target.free_slots;
+            self.remaining_reads = target.remaining_reads;
+            self.in_dead_code = target.was_dead;
+            return;
+        }
+
+        while self.stack_depth > target.stack_depth {
+            self.asm.emit_op(Opcode::Pop);
+            self.stack_depth -= 1;
+        }
+        debug_assert_eq!(self.stack_depth, target.stack_depth);
+
+        let label = match control {
+            LoopControl::Break => target.break_label,
+            LoopControl::Continue => target.continue_label,
+            LoopControl::ContinueTarget => unreachable!(),
+        };
+        self.asm.emit(AsmInstruction::JumpTo(label));
     }
 
     /// Compile a nullary environment read.
@@ -1637,6 +1722,8 @@ impl<'a> ExprCompiler<'a> {
             EvmExpr::Empty(_, _)
             | EvmExpr::VarStore(_, _)
             | EvmExpr::Drop(_)
+            | EvmExpr::LoopControl(_)
+            | EvmExpr::LoopBoundary(_)
             | EvmExpr::Revert(_, _, _)
             | EvmExpr::ReturnOp(_, _, _)
             | EvmExpr::Log(_, _, _, _, _)
@@ -1827,6 +1914,8 @@ impl<'a> LetOffsetSim<'a> {
             | EvmExpr::Empty(_, _)
             | EvmExpr::StorageField(_, _, _)
             | EvmExpr::MemRegion(_, _)
+            | EvmExpr::LoopControl(_)
+            | EvmExpr::LoopBoundary(_)
             | EvmExpr::Selector(_) => {}
         }
     }
@@ -1875,5 +1964,17 @@ mod tests {
         assert_eq!(hex_string_to_bytes("0xff"), vec![0xFF]);
         assert_eq!(hex_string_to_bytes("0100"), vec![0x01, 0x00]);
         assert_eq!(hex_string_to_bytes("a"), vec![0x0A]);
+    }
+
+    #[test]
+    fn test_loop_control_nodes_do_not_push_stack_values() {
+        let break_node = EvmExpr::LoopControl(LoopControl::Break);
+        let boundary_node = EvmExpr::LoopBoundary(Rc::new(EvmExpr::Empty(
+            EvmType::Base(edge_ir::schema::EvmBaseType::StateT),
+            edge_ir::schema::EvmContext::InFunction("test".to_owned()),
+        )));
+
+        assert_eq!(ExprCompiler::count_stack_values(&break_node), 0);
+        assert_eq!(ExprCompiler::count_stack_values(&boundary_node), 0);
     }
 }

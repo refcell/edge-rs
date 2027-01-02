@@ -114,10 +114,10 @@ The `<loop_block>` uses a separate AST type (`LoopBlock` / `LoopItem`) from
 regular code blocks. `break` and `continue` have dedicated `LoopItem` variants
 in addition to the `Stmt::Break` / `Stmt::Continue` variants used outside loops.
 
-:::warning
-`break` and `continue` are parsed but not yet implemented in the compiler
-backend. They will silently compile as if the statement were absent.
-:::
+`break` exits the nearest enclosing loop. `continue` skips the rest of the
+current iteration. In a `for` loop it runs the update clause, then checks the
+condition again. In a `while` or `do-while` loop it proceeds to the next
+condition check.
 
 ## Contracts
 

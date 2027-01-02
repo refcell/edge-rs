@@ -13,14 +13,10 @@ Loops are blocks of code that may be executed repeatedly based on conditions.
 <loop_continue> ::= "continue" ";" ;
 ```
 
-The `break` keyword exits the loop immediately. The `continue` keyword
-skips to the next iteration.
-
-:::warning
-`break` and `continue` are parsed into the AST but **silently dropped
-during IR lowering**. Using them in a loop will compile as if the statement
-were absent. This is a known limitation.
-:::
+The `break` keyword exits the nearest enclosing loop immediately. The
+`continue` keyword skips the rest of the current iteration. In a `for` loop,
+`continue` runs the update clause before checking the condition again. In a
+`while` or `do-while` loop, it proceeds to the next condition check.
 
 ## Loop block
 
@@ -136,7 +132,5 @@ fn example() {
 
 ## Semantics
 
-:::warning
-Loop semantics (desugaring rules, IR lowering details) are still under
-construction.
-:::
+Loop lowering and optimization are under active development. The compiler
+supports `break` and `continue` for the loop forms described above.

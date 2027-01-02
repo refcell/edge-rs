@@ -55,6 +55,8 @@ fn references_any_var_inner(
         | EvmExpr::Selector(_)
         | EvmExpr::StorageField(..)
         | EvmExpr::Drop(_)
+        | EvmExpr::LoopControl(..)
+        | EvmExpr::LoopBoundary(..)
         | EvmExpr::MemRegion(..) => false,
         EvmExpr::InlineAsm(inputs, _, _) => inputs
             .iter()
@@ -142,6 +144,12 @@ pub(crate) struct VarBinding {
 pub(crate) struct Scope {
     /// Variable bindings: name -> binding
     pub bindings: IndexMap<String, VarBinding>,
+}
+
+#[derive(Debug)]
+struct LoopScope {
+    inline_depth: usize,
+    has_continue: bool,
 }
 
 impl Scope {
@@ -326,6 +334,8 @@ pub struct AstToEgglog {
     pub(crate) events: IndexMap<String, Vec<(String, bool, edge_ast::ty::TypeSig)>>,
     /// Inline call depth — when > 0, `return` produces just the value (no RETURN opcode)
     pub(crate) inline_depth: usize,
+    /// 当前循环作用域及其声明时的内联深度。
+    loop_scopes: Vec<LoopScope>,
     /// Counter for generating unique variable names during inlining
     pub(crate) inline_counter: usize,
     /// Prefix for variable names when inlining (empty at top level)
@@ -411,6 +421,7 @@ impl AstToEgglog {
             lowered_functions: Vec::new(),
             events: IndexMap::new(),
             inline_depth: 0,
+            loop_scopes: Vec::new(),
             inline_counter: 0,
             inline_prefix: String::new(),
             type_param_subst: HashMap::new(),
